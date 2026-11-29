@@ -1,1 +1,36 @@
 
+
+name: Build VocalForge Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        run: |
+          unzip -q vocalforge_ai_github_apk.zip -d extracted
+          MOBILE_DIR=$(find extracted -type f -name pubspec.yaml -print -quit | xargs dirname)
+          echo "MOBILE_DIR=$MOBILE_DIR" >> $GITHUB_ENV
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build APK
+        run: |
+          cd "$MOBILE_DIR"
+          flutter create --platforms=android --org ai.vocalforge .
+          flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vocalforge-android-apk
+          path: ${{ env.MOBILE_DIR }}/build/app/outputs/flutter-apk/app-release.apk
