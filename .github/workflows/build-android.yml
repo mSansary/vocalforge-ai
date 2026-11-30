@@ -1,36 +1,67 @@
 
-
 name: Build VocalForge Android APK
 
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
+    paths:
+      - "vocalforge_ai_v0.2.zip"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Extract project ZIP
+      - name: Extract and validate project
+        shell: bash
         run: |
-          unzip -q vocalforge_ai_github_apk.zip -d extracted
-          MOBILE_DIR=$(find extracted -type f -name pubspec.yaml -print -quit | xargs dirname)
-          echo "MOBILE_DIR=$MOBILE_DIR" >> $GITHUB_ENV
+          set -euo pipefail
+          ZIP_FILE="vocalforge_ai_v0.2.zip"
 
-      - uses: subosito/flutter-action@v2
+          if [[ ! -f "$ZIP_FILE" ]]; then
+            echo "::error::Missing $ZIP_FILE in repository root."
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
+          if [[ -z "$PUBSPEC" ]]; then
+            echo "::error::No Flutter pubspec.yaml found."
+            find extracted -maxdepth 4 -type f | head -200
+            exit 1
+          fi
+
+          MOBILE_DIR="$(dirname "$PUBSPEC")"
+          echo "MOBILE_DIR=$MOBILE_DIR" >> "$GITHUB_ENV"
+          echo "Flutter project found at: $MOBILE_DIR"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Build APK
         run: |
+          set -euo pipefail
           cd "$MOBILE_DIR"
+          flutter pub get
           flutter create --platforms=android --org ai.vocalforge .
           flutter build apk --release
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: vocalforge-android-apk
           path: ${{ env.MOBILE_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
