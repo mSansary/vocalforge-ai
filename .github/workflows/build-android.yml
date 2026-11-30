@@ -1,5 +1,5 @@
 
-name: Build VocalForge Android APK
+name: Build Vocalforge Ai Android APK
 
 on:
   workflow_dispatch:
@@ -24,26 +24,22 @@ jobs:
         run: |
           set -euo pipefail
           ZIP_FILE="vocalforge_ai_v0.2.zip"
-
-          if [[ ! -f "$ZIP_FILE" ]]; then
-            echo "::error::Missing $ZIP_FILE in repository root."
-            ls -la
-            exit 1
-          fi
-
+          test -f "$ZIP_FILE" || { echo "::error::Missing $ZIP_FILE"; exit 1; }
           mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-
-          PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
+          unzip -q -o "$ZIP_FILE" -d extracted
+          PUBSPEC="$(find extracted -type f -path '*/mobile/pubspec.yaml' -print -quit)"
           if [[ -z "$PUBSPEC" ]]; then
-            echo "::error::No Flutter pubspec.yaml found."
-            find extracted -maxdepth 4 -type f | head -200
+            echo "::error::Could not find mobile/pubspec.yaml in archive"
+            find extracted -maxdepth 4 -type f | head -150
             exit 1
           fi
+          echo "MOBILE_DIR=$(dirname "$PUBSPEC")" >> "$GITHUB_ENV"
 
-          MOBILE_DIR="$(dirname "$PUBSPEC")"
-          echo "MOBILE_DIR=$MOBILE_DIR" >> "$GITHUB_ENV"
-          echo "Flutter project found at: $MOBILE_DIR"
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -51,17 +47,35 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Build APK
+      - name: Generate Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_DIR"
+          flutter create --platforms=android --org ai.vocalforge .
+
+      - name: Install dependencies and generate launcher icon
+        shell: bash
         run: |
           set -euo pipefail
           cd "$MOBILE_DIR"
           flutter pub get
-          flutter create --platforms=android --org ai.vocalforge .
-          flutter build apk --release
+          dart run flutter_launcher_icons
+          sed -i 's/android:label="[^"]*"/android:label="Vocalforge Ai"/' android/app/src/main/AndroidManifest.xml
 
-      - name: Upload APK
+      - name: Build release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$MOBILE_DIR"
+          flutter build apk --release
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist/Vocalforge-Ai.apk"
+
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
           name: vocalforge-android-apk
-          path: ${{ env.MOBILE_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          path: dist/Vocalforge-Ai.apk
           if-no-files-found: error
+          retention-days: 30
